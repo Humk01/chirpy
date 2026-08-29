@@ -13,6 +13,7 @@ import (
 	"errors"
 
 	"github.com/Humk01/chirpy/internal/database"
+	"github.com/Humk01/chirpy/internal/auth"
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
@@ -42,6 +43,7 @@ type chirpResponse struct {
 
 type signupRequest struct {
 	Email string `json:"email"`
+	Password string `json:"password"`
 }
 
 type User struct {
@@ -298,12 +300,13 @@ func Readyness(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("OK"))
 }
 
-func buildCreateUserParams(email string) database.CreateUserParams {
+func buildCreateUserParams(email, password string) database.CreateUserParams {
 	return database.CreateUserParams{
 		ID:        uuid.New(),
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
 		Email:     email,
+		HashedPassword: password,
 	}
 }
 
@@ -329,8 +332,18 @@ func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(input.Password) < 2 || input.Password == "unset" {
+		respondWithError(w, http.StatusBadRequest, "invalid password")
+		return
+	}
+
+	password, err := password.HashPassword(input.Password)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Could not hash password")
+	}
+
 	//Build params
-	params := buildCreateUserParams(input.Email)
+	params := buildCreateUserParams(input.Email, password)
 
 	// Call the database
 	user, err := cfg.db.CreateUser(r.Context(), params)
