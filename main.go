@@ -38,6 +38,14 @@ type signupRequest struct {
 	Email string `json:"email"`
 }
 
+type User struct {
+	ID             uuid.UUID `json:"id"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	Email          string    `json:"email"`
+	HashedPassword string    `json:"-"` // "-" means EXCLUDE from JSON
+}
+
 func respondWithJSON(w http.ResponseWriter, code int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
@@ -51,7 +59,7 @@ func respondWithJSON(w http.ResponseWriter, code int, payload any) {
 	w.Write(data)
 }
 
-func respondWithError(w http.ResponseWriter, code int, msg string) {
+func respondeWithError(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
 
@@ -92,12 +100,12 @@ func validateChirp(w http.ResponseWriter, r *http.Request) {
 	err := json.NewDecoder(r.Body).Decode(&chirpRequest)
 	if err != nil {
 		log.Print(err)
-		respondWithError(w, http.StatusBadRequest, "invalid JSON")
+		respondeWithError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
 
 	if len(chirpRequest.Body) > 140 {
-		respondWithError(w, http.StatusBadRequest, "The chirp is too long")
+		respondeWithError(w, http.StatusBadRequest, "The chirp is too long")
 		return
 	}
 
@@ -177,7 +185,7 @@ func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
     // Method check
     if r.Method != http.MethodPost {
         w.Header().Set("Allow", http.MethodPost)
-        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+        respondeWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
         return
     }
 
@@ -185,13 +193,13 @@ func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
     var input signupRequest
     err := json.NewDecoder(r.Body).Decode(&input)
     if err != nil {
-        respondWithError(w, http.StatusBadRequest, "Invalid JSON")
+        respondeWithError(w, http.StatusBadRequest, "Invalid JSON")
         return
     }
 
     // Validate
     if input.Email == "" {
-        respondWithError(w, http.StatusBadRequest, "Email is required")
+        respondeWithError(w, http.StatusBadRequest, "Email is required")
         return
     }
 
@@ -203,7 +211,7 @@ func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
     if err != nil {
         // Check for duplicate email (PostgreSQL error code 23505)
         log.Printf("Database error: %v", err)
-        respondWithError(w, http.StatusInternalServerError, "Could not create user")
+        respondeWithError(w, http.StatusInternalServerError, "Could not create user")
         return
     }
 
