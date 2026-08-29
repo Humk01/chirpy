@@ -7,3 +7,7 @@ VALUES (
     $4,
     $5)
 RETURNING *;
+
+-- name: GetChirps :many
+SELECT * FROM chirps
+ORDER BY created_at ASC;

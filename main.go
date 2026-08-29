@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
+	
 )
 
 type apiConfig struct {
@@ -32,13 +33,12 @@ type ChirpRequest struct {
 }
 
 type chirpResponse struct {
-    ID        uuid.UUID `json:"id"`
-    CreatedAt time.Time `json:"created_at"`
-    UpdatedAt time.Time `json:"updated_at"`
-    Body      string    `json:"body"`
-    UserID    uuid.UUID `json:"user_id"`
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Body      string    `json:"body"`
+	UserID    uuid.UUID `json:"user_id"`
 }
-
 
 type signupRequest struct {
 	Email string `json:"email"`
@@ -111,16 +111,16 @@ func (cfg *apiConfig) CreateChirp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate: Body is required
-    if chirpRequest.Body == "" {
-        respondWithError(w, http.StatusBadRequest, "Body is required")
-        return
-    }
+	if chirpRequest.Body == "" {
+		respondWithError(w, http.StatusBadRequest, "Body is required")
+		return
+	}
 
-    // Validate: UserID is required
-        if chirpRequest.UserID == "" {
-            respondWithError(w, http.StatusBadRequest, "user_id is required")
-            return
-        }
+	// Validate: UserID is required
+	if chirpRequest.UserID == "" {
+		respondWithError(w, http.StatusBadRequest, "user_id is required")
+		return
+	}
 
 	if len(chirpRequest.Body) > 140 {
 		respondWithError(w, http.StatusBadRequest, "The chirp is too long")
@@ -154,14 +154,45 @@ func (cfg *apiConfig) CreateChirp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := chirpResponse{
-    ID:        chirp.ID,
-    CreatedAt: chirp.CreatedAt,
-    UpdatedAt: chirp.UpdatedAt,
-    Body:      chirp.Body,
-    UserID:    chirp.UserID,
+		ID:        chirp.ID,
+		CreatedAt: chirp.CreatedAt,
+		UpdatedAt: chirp.UpdatedAt,
+		Body:      chirp.Body,
+		UserID:    chirp.UserID,
 	}
 
 	respondWithJSON(w, http.StatusCreated, response)
+}
+
+func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
+	// Only allow GET
+	if r.Method != http.MethodGet {
+		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	// Fetch all chirps from the database
+	dbChirps, err := cfg.db.GetChirps(r.Context())
+	if err != nil {
+		log.Printf("Error fetching chirps: %v", err)
+		respondWithError(w, http.StatusInternalServerError, "Could not retrieve chirps")
+		return
+	}
+
+	// Map to response struct
+	response := make([]chirpResponse, len(dbChirps))
+	for i, chirp := range dbChirps {
+		response[i] = chirpResponse{
+			ID:        chirp.ID,
+			CreatedAt: chirp.CreatedAt,
+			UpdatedAt: chirp.UpdatedAt,
+			Body:      chirp.Body,
+			UserID:    chirp.UserID,
+		}
+	}
+
+	// Return as JSON array
+	respondWithJSON(w, http.StatusOK, response)
 }
 
 func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
@@ -293,8 +324,17 @@ func main() {
 	mux.Handle("/app/", apiCfg.middlewareMetricsInc(http.StripPrefix("/app/", fs)))
 	mux.HandleFunc("/admin/metrics", apiCfg.metricsHandler)
 	mux.HandleFunc("/admin/reset", apiCfg.reset)
-	mux.HandleFunc("/api/chirps", apiCfg.CreateChirp)
 	mux.HandleFunc("/api/users", apiCfg.signup)
+	mux.HandleFunc("/api/chirps", func(w http.ResponseWriter, r *http.Request) {
+    switch r.Method {
+    case http.MethodGet:
+        apiCfg.getChirps(w, r)
+    case http.MethodPost:
+        apiCfg.CreateChirp(w, r)
+    default:
+        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+    }
+	})
 	server := &http.Server{
 		Addr:    ":8080",
 		Handler: mux,
