@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -10,10 +11,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"errors"
 
-	"github.com/Humk01/chirpy/internal/database"
 	"github.com/Humk01/chirpy/internal/auth"
+	"github.com/Humk01/chirpy/internal/database"
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
@@ -42,7 +42,7 @@ type chirpResponse struct {
 }
 
 type signupRequest struct {
-	Email string `json:"email"`
+	Email    string `json:"email"`
 	Password string `json:"password"`
 }
 
@@ -200,47 +200,46 @@ func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
 func (cfg *apiConfig) GetOneChirp(w http.ResponseWriter, r *http.Request) {
 	log.Printf("🔵 GetOneChirp called with path: %s", r.URL.Path)
 	if r.Method != http.MethodGet {
-        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
-        return
-    }
+		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
 
-    idStr := r.PathValue("chirpsID")
-    if idStr == "" {
-        respondWithError(w, http.StatusBadRequest, "Missing chirp id")
-        return
-    }
+	idStr := r.PathValue("chirpsID")
+	if idStr == "" {
+		respondWithError(w, http.StatusBadRequest, "Missing chirp id")
+		return
+	}
 
-    // Parse as UUID
-    chirpID, err := uuid.Parse(idStr)
-    if err != nil {
-        respondWithError(w, http.StatusBadRequest, "Invalid chirp ID format")
-        return
-    }
+	// Parse as UUID
+	chirpID, err := uuid.Parse(idStr)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid chirp ID format")
+		return
+	}
 
-    // Fetch from database
-    chirp, err := cfg.db.GetChirp(r.Context(), chirpID)
-    if err != nil {
-        // Check if chirp was not found
-        if errors.Is(err, sql.ErrNoRows) {
-            respondWithError(w, http.StatusNotFound, "Chirp not found")
-            return
-        }
-        // Other database errors
-        log.Printf("Error fetching chirp: %v", err)
-        respondWithError(w, http.StatusInternalServerError, "Could not retrieve chirp")
-        return  
-    }
+	// Fetch from database
+	chirp, err := cfg.db.GetChirp(r.Context(), chirpID)
+	if err != nil {
+		// Check if chirp was not found
+		if errors.Is(err, sql.ErrNoRows) {
+			respondWithError(w, http.StatusNotFound, "Chirp not found")
+			return
+		}
+		// Other database errors
+		log.Printf("Error fetching chirp: %v", err)
+		respondWithError(w, http.StatusInternalServerError, "Could not retrieve chirp")
+		return
+	}
 
-    
-    response := chirpResponse{
-        ID:        chirp.ID,
-        CreatedAt: chirp.CreatedAt,
-        UpdatedAt: chirp.UpdatedAt,
-        Body:      chirp.Body,
-        UserID:    chirp.UserID,
-    }
+	response := chirpResponse{
+		ID:        chirp.ID,
+		CreatedAt: chirp.CreatedAt,
+		UpdatedAt: chirp.UpdatedAt,
+		Body:      chirp.Body,
+		UserID:    chirp.UserID,
+	}
 
-    respondWithJSON(w, http.StatusOK, response)
+	respondWithJSON(w, http.StatusOK, response)
 }
 
 func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
@@ -302,12 +301,48 @@ func Readyness(w http.ResponseWriter, r *http.Request) {
 
 func buildCreateUserParams(email, password string) database.CreateUserParams {
 	return database.CreateUserParams{
-		ID:        uuid.New(),
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-		Email:     email,
+		ID:             uuid.New(),
+		CreatedAt:      time.Now(),
+		UpdatedAt:      time.Now(),
+		Email:          email,
 		HashedPassword: password,
 	}
+}
+func (cfg *apiConfig) Login(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	//  Parse JSON request
+	var input signupRequest
+	err := json.NewDecoder(r.Body).Decode(&input)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
+
+	// lookup user by email
+	user, err := cfg.db.LoginUser(r.Context(), input.Email)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
+		return
+	}
+
+	//compare password
+	match, err := password.CheckPasswordHash(input.Password, user.HashedPassword)
+	if err != nil || !match {
+		respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
+		return
+	}
+	
+	respondWithJSON(w, http.StatusOK, map[string]interface{}{
+        "id":         user.ID,
+        "created_at": user.CreatedAt,
+        "updated_at": user.UpdatedAt,
+        "email":      user.Email,
+    })
 }
 
 func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
@@ -385,6 +420,7 @@ func main() {
 	mux.HandleFunc("/admin/reset", apiCfg.reset)
 	mux.HandleFunc("/api/users", apiCfg.signup)
 	mux.HandleFunc("GET /api/chirps/{chirpsID}", apiCfg.GetOneChirp)
+	mux.HandleFunc("POST /api/login", apiCfg.Login)
 	mux.HandleFunc("/api/chirps", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
