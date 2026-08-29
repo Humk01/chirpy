@@ -1,0 +1,9 @@
+# Enviroment/secrets
+.env
+
+# Go build output
+/bin/
+/dist/
+
+# OS/editor files
+.DS_Store
