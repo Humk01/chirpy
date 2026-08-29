@@ -51,7 +51,7 @@ func respondWithJSON(w http.ResponseWriter, code int, payload any) {
 	w.Write(data)
 }
 
-func respondeWithError(w http.ResponseWriter, code int, msg string) {
+func respondWithError(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
 
@@ -92,12 +92,12 @@ func validateChirp(w http.ResponseWriter, r *http.Request) {
 	err := json.NewDecoder(r.Body).Decode(&chirpRequest)
 	if err != nil {
 		log.Print(err)
-		respondeWithError(w, http.StatusBadRequest, "invalid JSON")
+		respondWithError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
 
 	if len(chirpRequest.Body) > 140 {
-		respondeWithError(w, http.StatusBadRequest, "The chirp is too long")
+		respondWithError(w, http.StatusBadRequest, "The chirp is too long")
 		return
 	}
 
@@ -177,7 +177,7 @@ func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
     // Method check
     if r.Method != http.MethodPost {
         w.Header().Set("Allow", http.MethodPost)
-        respondeWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
         return
     }
 
@@ -185,13 +185,13 @@ func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
     var input signupRequest
     err := json.NewDecoder(r.Body).Decode(&input)
     if err != nil {
-        respondeWithError(w, http.StatusBadRequest, "Invalid JSON")
+        respondWithError(w, http.StatusBadRequest, "Invalid JSON")
         return
     }
 
     // Validate
     if input.Email == "" {
-        respondeWithError(w, http.StatusBadRequest, "Email is required")
+        respondWithError(w, http.StatusBadRequest, "Email is required")
         return
     }
 
@@ -203,7 +203,7 @@ func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
     if err != nil {
         // Check for duplicate email (PostgreSQL error code 23505)
         log.Printf("Database error: %v", err)
-        respondeWithError(w, http.StatusInternalServerError, "Could not create user")
+        respondWithError(w, http.StatusInternalServerError, "Could not create user")
         return
     }
 
