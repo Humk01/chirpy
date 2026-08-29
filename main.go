@@ -10,12 +10,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"errors"
 
 	"github.com/Humk01/chirpy/internal/database"
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
-	
 )
 
 type apiConfig struct {
@@ -195,6 +195,52 @@ func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
 	respondWithJSON(w, http.StatusOK, response)
 }
 
+func (cfg *apiConfig) GetOneChirp(w http.ResponseWriter, r *http.Request) {
+	log.Printf("🔵 GetOneChirp called with path: %s", r.URL.Path)
+	if r.Method != http.MethodGet {
+        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+        return
+    }
+
+    idStr := r.PathValue("chirpsID")
+    if idStr == "" {
+        respondWithError(w, http.StatusBadRequest, "Missing chirp id")
+        return
+    }
+
+    // Parse as UUID
+    chirpID, err := uuid.Parse(idStr)
+    if err != nil {
+        respondWithError(w, http.StatusBadRequest, "Invalid chirp ID format")
+        return
+    }
+
+    // Fetch from database
+    chirp, err := cfg.db.GetChirp(r.Context(), chirpID)
+    if err != nil {
+        // Check if chirp was not found
+        if errors.Is(err, sql.ErrNoRows) {
+            respondWithError(w, http.StatusNotFound, "Chirp not found")
+            return
+        }
+        // Other database errors
+        log.Printf("Error fetching chirp: %v", err)
+        respondWithError(w, http.StatusInternalServerError, "Could not retrieve chirp")
+        return  
+    }
+
+    
+    response := chirpResponse{
+        ID:        chirp.ID,
+        CreatedAt: chirp.CreatedAt,
+        UpdatedAt: chirp.UpdatedAt,
+        Body:      chirp.Body,
+        UserID:    chirp.UserID,
+    }
+
+    respondWithJSON(w, http.StatusOK, response)
+}
+
 func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cfg.fileserverHits.Add(1)
@@ -325,15 +371,16 @@ func main() {
 	mux.HandleFunc("/admin/metrics", apiCfg.metricsHandler)
 	mux.HandleFunc("/admin/reset", apiCfg.reset)
 	mux.HandleFunc("/api/users", apiCfg.signup)
+	mux.HandleFunc("GET /api/chirps/{chirpsID}", apiCfg.GetOneChirp)
 	mux.HandleFunc("/api/chirps", func(w http.ResponseWriter, r *http.Request) {
-    switch r.Method {
-    case http.MethodGet:
-        apiCfg.getChirps(w, r)
-    case http.MethodPost:
-        apiCfg.CreateChirp(w, r)
-    default:
-        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
-    }
+		switch r.Method {
+		case http.MethodGet:
+			apiCfg.getChirps(w, r)
+		case http.MethodPost:
+			apiCfg.CreateChirp(w, r)
+		default:
+			respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		}
 	})
 	server := &http.Server{
 		Addr:    ":8080",
