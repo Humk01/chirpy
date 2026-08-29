@@ -27,12 +27,18 @@ type ErrorJson struct {
 }
 
 type ChirpRequest struct {
-	Body string `json:"body"`
+	Body   string `json:"body"`
+	UserID string `json:"user_id"`
 }
 
-type ChirpResponse struct {
-	CleanedBody string `json:"cleaned_body"`
+type chirpResponse struct {
+    ID        uuid.UUID `json:"id"`
+    CreatedAt time.Time `json:"created_at"`
+    UpdatedAt time.Time `json:"updated_at"`
+    Body      string    `json:"body"`
+    UserID    uuid.UUID `json:"user_id"`
 }
+
 
 type signupRequest struct {
 	Email string `json:"email"`
@@ -59,7 +65,7 @@ func respondWithJSON(w http.ResponseWriter, code int, payload any) {
 	w.Write(data)
 }
 
-func respondeWithError(w http.ResponseWriter, code int, msg string) {
+func respondWithError(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
 
@@ -88,7 +94,7 @@ func formatChirp(msg string) string {
 	return strings.Join(words, " ")
 }
 
-func validateChirp(w http.ResponseWriter, r *http.Request) {
+func (cfg *apiConfig) CreateChirp(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -100,19 +106,62 @@ func validateChirp(w http.ResponseWriter, r *http.Request) {
 	err := json.NewDecoder(r.Body).Decode(&chirpRequest)
 	if err != nil {
 		log.Print(err)
-		respondeWithError(w, http.StatusBadRequest, "invalid JSON")
+		respondWithError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
+
+	// Validate: Body is required
+    if chirpRequest.Body == "" {
+        respondWithError(w, http.StatusBadRequest, "Body is required")
+        return
+    }
+
+    // Validate: UserID is required
+        if chirpRequest.UserID == "" {
+            respondWithError(w, http.StatusBadRequest, "user_id is required")
+            return
+        }
 
 	if len(chirpRequest.Body) > 140 {
-		respondeWithError(w, http.StatusBadRequest, "The chirp is too long")
+		respondWithError(w, http.StatusBadRequest, "The chirp is too long")
+		return
+	}
+	userID, err := uuid.Parse(chirpRequest.UserID)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid user_id format")
+		return
+	}
+	chirpsDB := database.AddChirpsParams{
+		ID:        uuid.New(),
+		CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+		Body:      formatChirp(chirpRequest.Body),
+		UserID:    userID,
+	}
+	chirp, err := cfg.db.AddChirps(r.Context(), chirpsDB)
+	if err != nil {
+		log.Printf("Database error while adding chirp: %v", err)
+		// Check for specific database errors
+		// PostgreSQL error code 23503 = foreign key violation (user_id not found)
+		// PostgreSQL error code 23505 = duplicate key (if id already exists – unlikely)
+		if strings.Contains(err.Error(), "23503") || strings.Contains(err.Error(), "foreign key") {
+			respondWithError(w, http.StatusBadRequest, "User does not exist")
+			return
+		}
+
+		respondWithError(w, http.StatusInternalServerError, "Could not create chirp")
 		return
 	}
 
-	chirpResponse := ChirpResponse{
-		CleanedBody: formatChirp(chirpRequest.Body),
+	response := chirpResponse{
+    ID:        chirp.ID,
+    CreatedAt: chirp.CreatedAt,
+    UpdatedAt: chirp.UpdatedAt,
+    Body:      chirp.Body,
+    UserID:    chirp.UserID,
 	}
-	respondWithJSON(w, http.StatusOK, chirpResponse)
+
+	respondWithJSON(w, http.StatusCreated, response)
 }
 
 func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
@@ -148,11 +197,11 @@ func (cfg *apiConfig) reset(w http.ResponseWriter, r *http.Request) {
 	}
 	err := cfg.db.DeleteAllUsers(r.Context())
 	if err != nil {
-        log.Printf("Reset error: %v", err)
-        w.WriteHeader(http.StatusInternalServerError)
-        return
-    }
-    
+		log.Printf("Reset error: %v", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
 	cfg.fileserverHits.Store(0)
 	value := cfg.fileserverHits.Load()
 
@@ -182,48 +231,47 @@ func buildCreateUserParams(email string) database.CreateUserParams {
 }
 
 func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
-    // Method check
-    if r.Method != http.MethodPost {
-        w.Header().Set("Allow", http.MethodPost)
-        respondeWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
-        return
-    }
+	// Method check
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
 
-    //  Parse JSON request
-    var input signupRequest
-    err := json.NewDecoder(r.Body).Decode(&input)
-    if err != nil {
-        respondeWithError(w, http.StatusBadRequest, "Invalid JSON")
-        return
-    }
+	//  Parse JSON request
+	var input signupRequest
+	err := json.NewDecoder(r.Body).Decode(&input)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
 
-    // Validate
-    if input.Email == "" {
-        respondeWithError(w, http.StatusBadRequest, "Email is required")
-        return
-    }
+	// Validate
+	if input.Email == "" {
+		respondWithError(w, http.StatusBadRequest, "Email is required")
+		return
+	}
 
-    //Build params
-    params := buildCreateUserParams(input.Email)
+	//Build params
+	params := buildCreateUserParams(input.Email)
 
-    // Call the database
-    user, err := cfg.db.CreateUser(r.Context(), params)
-    if err != nil {
-        // Check for duplicate email (PostgreSQL error code 23505)
-        log.Printf("Database error: %v", err)
-        respondeWithError(w, http.StatusInternalServerError, "Could not create user")
-        return
-    }
+	// Call the database
+	user, err := cfg.db.CreateUser(r.Context(), params)
+	if err != nil {
+		// Check for duplicate email (PostgreSQL error code 23505)
+		log.Printf("Database error: %v", err)
+		respondWithError(w, http.StatusInternalServerError, "Could not create user")
+		return
+	}
 
+	response := User{
+		ID:        user.ID,
+		CreatedAt: user.CreatedAt,
+		UpdatedAt: user.UpdatedAt,
+		Email:     user.Email,
+	}
 
-    response := User{
-        ID:        user.ID,
-        CreatedAt: user.CreatedAt,
-        UpdatedAt: user.UpdatedAt,
-        Email:     user.Email,
-    }
-
-    respondWithJSON(w, http.StatusCreated, response)
+	respondWithJSON(w, http.StatusCreated, response)
 }
 
 func main() {
@@ -245,7 +293,7 @@ func main() {
 	mux.Handle("/app/", apiCfg.middlewareMetricsInc(http.StripPrefix("/app/", fs)))
 	mux.HandleFunc("/admin/metrics", apiCfg.metricsHandler)
 	mux.HandleFunc("/admin/reset", apiCfg.reset)
-	mux.HandleFunc("/api/validate_chirp", validateChirp)
+	mux.HandleFunc("/api/chirps", apiCfg.CreateChirp)
 	mux.HandleFunc("/api/users", apiCfg.signup)
 	server := &http.Server{
 		Addr:    ":8080",
