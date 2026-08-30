@@ -22,6 +22,7 @@ import (
 type apiConfig struct {
 	fileserverHits atomic.Int32
 	db             *database.Queries
+	jwtSECRET				string
 }
 
 type ErrorJson struct {
@@ -44,6 +45,13 @@ type chirpResponse struct {
 type signupRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
+}
+
+type LoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`	
+	ExpiresInSecond int `json:"expires_in_second,omitempty"`
+
 }
 
 type User struct {
@@ -198,7 +206,7 @@ func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
 }
 
 func (cfg *apiConfig) GetOneChirp(w http.ResponseWriter, r *http.Request) {
-	log.Printf("🔵 GetOneChirp called with path: %s", r.URL.Path)
+	log.Printf("GetOneChirp called with path: %s", r.URL.Path)
 	if r.Method != http.MethodGet {
 		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
@@ -309,40 +317,59 @@ func buildCreateUserParams(email, password string) database.CreateUserParams {
 	}
 }
 func (cfg *apiConfig) Login(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
+    if r.Method != http.MethodPost {
+        w.Header().Set("Allow", http.MethodPost)
+        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+        return
+    }
 
-	//  Parse JSON request
-	var input signupRequest
-	err := json.NewDecoder(r.Body).Decode(&input)
-	if err != nil {
-		respondWithError(w, http.StatusBadRequest, "Invalid JSON")
-		return
-	}
+    // Parse JSON request
+    var input LoginRequest
+    err := json.NewDecoder(r.Body).Decode(&input)
+    if err != nil {
+        respondWithError(w, http.StatusBadRequest, "Invalid JSON")
+        return
+    }
 
-	// lookup user by email
-	user, err := cfg.db.LoginUser(r.Context(), input.Email)
-	if err != nil {
-		respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
-		return
-	}
+    // Default to 1 hour if missing or invalid
+    if input.ExpiresInSecond < 1 {
+        input.ExpiresInSecond = 3600
+    }
+    // Cap at 1 hour maximum
+    if input.ExpiresInSecond > 3600 {
+        input.ExpiresInSecond = 3600
+    }
 
-	//compare password
-	match, err := password.CheckPasswordHash(input.Password, user.HashedPassword)
-	if err != nil || !match {
-		respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
-		return
-	}
+    // Lookup user by email
+    user, err := cfg.db.LoginUser(r.Context(), input.Email)
+    if err != nil {
+        respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
+        return
+    }
 
-	respondWithJSON(w, http.StatusOK, map[string]interface{}{
-		"id":         user.ID,
-		"created_at": user.CreatedAt,
-		"updated_at": user.UpdatedAt,
-		"email":      user.Email,
-	})
+    // Compare password with stored hash
+    match, err := password.CheckPasswordHash(input.Password, user.HashedPassword)
+    if err != nil || !match {
+        respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
+        return
+    }
+
+    // Create JWT token for the authenticated user
+    expiresIn := time.Duration(input.ExpiresInSecond) * time.Second
+    tokenString, err := password.MakeJWT(user.ID, cfg.jwtSECRET, expiresIn)
+    if err != nil {
+        respondWithError(w, http.StatusInternalServerError, "Failed to create token")
+        return
+    }
+
+    // Return user data with token
+    respondWithJSON(w, http.StatusOK, map[string]interface{}{
+        "id":         user.ID,
+        "created_at": user.CreatedAt,
+        "updated_at": user.UpdatedAt,
+        "email":      user.Email,
+        "token":      tokenString,
+    })
 }
 
 func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
@@ -402,12 +429,14 @@ func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
 func main() {
 	godotenv.Load()
 	dbURL := os.Getenv("DB_URL")
+	jwtSecret := os.Getenv("JWTSECRET")
 	db, err := sql.Open("postgres", dbURL)
 
 	dbQueries := database.New(db)
 
 	apiCfg := &apiConfig{
 		db: dbQueries,
+		jwtSECRET: jwtSecret,
 	}
 
 	mux := http.NewServeMux()

@@ -4,6 +4,8 @@ import (
 	"time"
 	"fmt"
 	"errors"
+	"net/http"
+	"strings"
 
 	"github.com/alexedwards/argon2id"
 	"github.com/golang-jwt/jwt/v5"
@@ -76,4 +78,33 @@ func ValidateJWT(tokenString, tokenSecret string) (uuid.UUID, error) {
 	}
 
 	return userID, nil
+}
+
+
+// GetBearerToken extracts the token from the Authorization header.
+// It expects the header to be in the format: "Bearer <token>".
+// Returns the token string if valid, otherwise returns an error.
+func GetBearerToken(headers http.Header) (string, error) {
+	// Get the Authorization header
+	authHeader := headers.Get("Authorization")
+	if authHeader == "" {
+		return "", errors.New("authorization header not found")
+	}
+
+	// Check if it starts with "Bearer " (case-sensitive per spec)
+	const prefix = "Bearer "
+	if !strings.HasPrefix(authHeader, prefix) {
+		return "", errors.New("invalid authorization header format: expected 'Bearer <token>'")
+	}
+
+	// Strip the prefix and trim any extra whitespace
+	token := strings.TrimPrefix(authHeader, prefix)
+	token = strings.TrimSpace(token)
+
+	// Ensure the token is not empty
+	if token == "" {
+		return "", errors.New("authorization header missing token")
+	}
+
+	return token, nil
 }
