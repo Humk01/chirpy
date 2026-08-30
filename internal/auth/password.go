@@ -1,6 +1,16 @@
 package password
 
-import "github.com/alexedwards/argon2id"
+import (
+	"time"
+	"fmt"
+	"errors"
+
+	"github.com/alexedwards/argon2id"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+)
+
+var JWTsecret []byte
 
 func HashPassword(password string) (string, error) {
 	hash, err := argon2id.CreateHash(password, argon2id.DefaultParams)
@@ -13,4 +23,57 @@ func HashPassword(password string) (string, error) {
 func CheckPasswordHash(password, hash string) (bool, error) {
 	return argon2id.ComparePasswordAndHash(password, hash)
 
+}
+
+func MakeJWT(userID uuid.UUID, tokenSecret string, expiresIn time.Duration) (string, error){
+	now := time.Now().UTC()
+	claims := jwt.RegisteredClaims{
+		Issuer: "chirp-access",
+		IssuedAt: jwt.NewNumericDate(now),
+		ExpiresAt: jwt.NewNumericDate(now.Add(expiresIn)),
+		Subject: userID.String(),
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
+	return token.SignedString(tokenSecret)
+}
+
+
+// ValidateJWT validates the signature of a JWT string and extracts the user ID
+// from the Subject claim. Returns the user ID as a uuid.UUID.
+func ValidateJWT(tokenString, tokenSecret string) (uuid.UUID, error) {
+	// The keyFunc returns the secret key as []byte for HMAC verification.
+	// It also enforces that the signing method is HMAC (HS256, HS384, HS512).
+	keyFunc := func(token *jwt.Token) (interface{}, error) {
+		// Ensure the signing method is HMAC to prevent algorithm confusion attacks.
+		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
+		}
+		return []byte(tokenSecret), nil
+	}
+
+	// Parse and validate the token.
+	// We use jwt.RegisteredClaims because we only need standard fields (Subject, Exp, etc.).
+	parsedToken, err := jwt.ParseWithClaims(tokenString, &jwt.RegisteredClaims{}, keyFunc)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("failed to parse/validate token: %w", err)
+	}
+
+	// Extract the claims and verify the token is valid.
+	claims, ok := parsedToken.Claims.(*jwt.RegisteredClaims)
+	if !ok || !parsedToken.Valid {
+		return uuid.Nil, errors.New("invalid token claims or token not valid")
+	}
+
+	// Ensure the Subject claim is present.
+	if claims.Subject == "" {
+		return uuid.Nil, errors.New("subject claim is missing")
+	}
+
+	// Parse the Subject (string) into a uuid.UUID.
+	userID, err := uuid.Parse(claims.Subject)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("invalid user ID format in subject: %w", err)
+	}
+
+	return userID, nil
 }

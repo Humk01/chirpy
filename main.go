@@ -336,13 +336,13 @@ func (cfg *apiConfig) Login(w http.ResponseWriter, r *http.Request) {
 		respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
 		return
 	}
-	
+
 	respondWithJSON(w, http.StatusOK, map[string]interface{}{
-        "id":         user.ID,
-        "created_at": user.CreatedAt,
-        "updated_at": user.UpdatedAt,
-        "email":      user.Email,
-    })
+		"id":         user.ID,
+		"created_at": user.CreatedAt,
+		"updated_at": user.UpdatedAt,
+		"email":      user.Email,
+	})
 }
 
 func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
