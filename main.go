@@ -22,7 +22,7 @@ import (
 type apiConfig struct {
 	fileserverHits atomic.Int32
 	db             *database.Queries
-	jwtSECRET				string
+	jwtSECRET      string
 }
 
 type ErrorJson struct {
@@ -47,11 +47,15 @@ type signupRequest struct {
 	Password string `json:"password"`
 }
 
-type LoginRequest struct {
+type updateRequest struct {
 	Email    string `json:"email"`
-	Password string `json:"password"`	
-	ExpiresInSecond int `json:"expires_in_second,omitempty"`
+	Password string `json:"password"`
+}
 
+type LoginRequest struct {
+	Email           string `json:"email"`
+	Password        string `json:"password"`
+	ExpiresInSecond int    `json:"expires_in_second,omitempty"`
 }
 
 type User struct {
@@ -105,78 +109,78 @@ func formatChirp(msg string) string {
 }
 
 func (cfg *apiConfig) CreateChirp(w http.ResponseWriter, r *http.Request) {
-    if r.Method != http.MethodPost {
-        w.WriteHeader(http.StatusMethodNotAllowed)
-        return
-    }
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
 
-    w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 
-    // Extract token from Authorization header
-    tokenString, err := password.GetBearerToken(r.Header)
-    if err != nil {
-        respondWithError(w, http.StatusUnauthorized, "Missing or malformed authorization header")
-        return
-    }
+	// Extract token from Authorization header
+	tokenString, err := password.GetBearerToken(r.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Missing or malformed authorization header")
+		return
+	}
 
-    // Validate JWT and get user ID
-    userID, err := password.ValidateJWT(tokenString, cfg.jwtSECRET)
-    if err != nil {
-        respondWithError(w, http.StatusUnauthorized, "Invalid or expired token")
-        return
-    }
+	// Validate JWT and get user ID
+	userID, err := password.ValidateJWT(tokenString, cfg.jwtSECRET)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Invalid or expired token")
+		return
+	}
 
-    // Parse only the body (no user_id!)
-    var chirpRequest struct {
-        Body string `json:"body"`
-    }
-    err = json.NewDecoder(r.Body).Decode(&chirpRequest)
-    if err != nil {
-        log.Print(err)
-        respondWithError(w, http.StatusBadRequest, "invalid JSON")
-        return
-    }
+	// Parse only the body (no user_id!)
+	var chirpRequest struct {
+		Body string `json:"body"`
+	}
+	err = json.NewDecoder(r.Body).Decode(&chirpRequest)
+	if err != nil {
+		log.Print(err)
+		respondWithError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
 
-    // Validate: Body is required
-    if chirpRequest.Body == "" {
-        respondWithError(w, http.StatusBadRequest, "Body is required")
-        return
-    }
+	// Validate: Body is required
+	if chirpRequest.Body == "" {
+		respondWithError(w, http.StatusBadRequest, "Body is required")
+		return
+	}
 
-    if len(chirpRequest.Body) > 140 {
-        respondWithError(w, http.StatusBadRequest, "The chirp is too long")
-        return
-    }
+	if len(chirpRequest.Body) > 140 {
+		respondWithError(w, http.StatusBadRequest, "The chirp is too long")
+		return
+	}
 
-    // Use the userID from the token - DO NOT parse from request body!
-    chirpsDB := database.AddChirpsParams{
-        ID:        uuid.New(),
-        CreatedAt: time.Now(),
-        UpdatedAt: time.Now(),
-        Body:      formatChirp(chirpRequest.Body),
-        UserID:    userID, // Use the authenticated user ID from the token
-    }
+	// Use the userID from the token - DO NOT parse from request body!
+	chirpsDB := database.AddChirpsParams{
+		ID:        uuid.New(),
+		CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+		Body:      formatChirp(chirpRequest.Body),
+		UserID:    userID, // Use the authenticated user ID from the token
+	}
 
-    chirp, err := cfg.db.AddChirps(r.Context(), chirpsDB)
-    if err != nil {
-        log.Printf("Database error while adding chirp: %v", err)
-        if strings.Contains(err.Error(), "23503") || strings.Contains(err.Error(), "foreign key") {
-            respondWithError(w, http.StatusBadRequest, "User does not exist")
-            return
-        }
-        respondWithError(w, http.StatusInternalServerError, "Could not create chirp")
-        return
-    }
+	chirp, err := cfg.db.AddChirps(r.Context(), chirpsDB)
+	if err != nil {
+		log.Printf("Database error while adding chirp: %v", err)
+		if strings.Contains(err.Error(), "23503") || strings.Contains(err.Error(), "foreign key") {
+			respondWithError(w, http.StatusBadRequest, "User does not exist")
+			return
+		}
+		respondWithError(w, http.StatusInternalServerError, "Could not create chirp")
+		return
+	}
 
-    response := chirpResponse{
-        ID:        chirp.ID,
-        CreatedAt: chirp.CreatedAt,
-        UpdatedAt: chirp.UpdatedAt,
-        Body:      chirp.Body,
-        UserID:    chirp.UserID,
-    }
+	response := chirpResponse{
+		ID:        chirp.ID,
+		CreatedAt: chirp.CreatedAt,
+		UpdatedAt: chirp.UpdatedAt,
+		Body:      chirp.Body,
+		UserID:    chirp.UserID,
+	}
 
-    respondWithJSON(w, http.StatusCreated, response)
+	respondWithJSON(w, http.StatusCreated, response)
 }
 
 func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
@@ -323,82 +327,82 @@ func buildCreateUserParams(email, password string) database.CreateUserParams {
 }
 
 func (cfg *apiConfig) Login(w http.ResponseWriter, r *http.Request) {
-    if r.Method != http.MethodPost {
-        w.Header().Set("Allow", http.MethodPost)
-        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
-        return
-    }
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
 
-    // Parse JSON request
-    var input LoginRequest
-    err := json.NewDecoder(r.Body).Decode(&input)
-    if err != nil {
-        respondWithError(w, http.StatusBadRequest, "Invalid JSON")
-        return
-    }
+	// Parse JSON request
+	var input LoginRequest
+	err := json.NewDecoder(r.Body).Decode(&input)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
 
-    // Default to 1 hour if missing or invalid
-    if input.ExpiresInSecond < 1 {
-        input.ExpiresInSecond = 3600
-    }
-    input.ExpiresInSecond = 3600
+	// Default to 1 hour if missing or invalid
+	if input.ExpiresInSecond < 1 {
+		input.ExpiresInSecond = 3600
+	}
+	input.ExpiresInSecond = 3600
 
-    // Lookup user by email
-    user, err := cfg.db.LoginUser(r.Context(), input.Email)
-    if err != nil {
-        respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
-        return
-    }
+	// Lookup user by email
+	user, err := cfg.db.LoginUser(r.Context(), input.Email)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
+		return
+	}
 
-    // Compare password with stored hash
-    match, err := password.CheckPasswordHash(input.Password, user.HashedPassword)
-    if err != nil || !match {
-        respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
-        return
-    }
+	// Compare password with stored hash
+	match, err := password.CheckPasswordHash(input.Password, user.HashedPassword)
+	if err != nil || !match {
+		respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
+		return
+	}
 
-    // Create JWT access token
-    expiresIn := time.Duration(input.ExpiresInSecond) * time.Second
-    tokenString, err := password.MakeJWT(user.ID, cfg.jwtSECRET, expiresIn)
-    if err != nil {
-        respondWithError(w, http.StatusInternalServerError, "Failed to create token")
-        return
-    }
+	// Create JWT access token
+	expiresIn := time.Duration(input.ExpiresInSecond) * time.Second
+	tokenString, err := password.MakeJWT(user.ID, cfg.jwtSECRET, expiresIn)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Failed to create token")
+		return
+	}
 
-    // Generate a secure refresh token and store it in the database.
-    // The refresh token is a 32-byte hex string that can be used to obtain a new access token.
-    refreshTokenString, err := password.MakeRefreshToken()
-    if err != nil {
-        log.Printf("Error generating refresh token: %v", err)
-        respondWithError(w, http.StatusInternalServerError, "Could not create session")
-        return
-    }
+	// Generate a secure refresh token and store it in the database.
+	// The refresh token is a 32-byte hex string that can be used to obtain a new access token.
+	refreshTokenString, err := password.MakeRefreshToken()
+	if err != nil {
+		log.Printf("Error generating refresh token: %v", err)
+		respondWithError(w, http.StatusInternalServerError, "Could not create session")
+		return
+	}
 
-    refreshParams := database.CreateRefreshTokenParams{
-        Token:     refreshTokenString,
-        CreatedAt: time.Now(),
-        UpdatedAt: time.Now(),
-        UserID:    user.ID,
-        ExpiresAt: time.Now().Add(60 * 24 * time.Hour), // 60 days
-        RevokedAt: sql.NullTime{Valid: false},
-    }
+	refreshParams := database.CreateRefreshTokenParams{
+		Token:     refreshTokenString,
+		CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+		UserID:    user.ID,
+		ExpiresAt: time.Now().Add(60 * 24 * time.Hour), // 60 days
+		RevokedAt: sql.NullTime{Valid: false},
+	}
 
-    refreshToken, err := cfg.db.CreateRefreshToken(r.Context(), refreshParams)
-    if err != nil {
-        log.Printf("Error saving refresh token: %v", err)
-        respondWithError(w, http.StatusInternalServerError, "Could not create session")
-        return
-    }
+	refreshToken, err := cfg.db.CreateRefreshToken(r.Context(), refreshParams)
+	if err != nil {
+		log.Printf("Error saving refresh token: %v", err)
+		respondWithError(w, http.StatusInternalServerError, "Could not create session")
+		return
+	}
 
-    // Return user data with both access and refresh tokens
-    respondWithJSON(w, http.StatusOK, map[string]interface{}{
-        "id":            user.ID,
-        "created_at":    user.CreatedAt,
-        "updated_at":    user.UpdatedAt,
-        "email":         user.Email,
-        "token":         tokenString,
-        "refresh_token": refreshToken.Token,
-    })
+	// Return user data with both access and refresh tokens
+	respondWithJSON(w, http.StatusOK, map[string]interface{}{
+		"id":            user.ID,
+		"created_at":    user.CreatedAt,
+		"updated_at":    user.UpdatedAt,
+		"email":         user.Email,
+		"token":         tokenString,
+		"refresh_token": refreshToken.Token,
+	})
 }
 
 func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
@@ -456,95 +460,168 @@ func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (cfg *apiConfig) Refresh(w http.ResponseWriter, r *http.Request) {
-    if r.Method != http.MethodPost {
-        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
-        return
-    }
+	if r.Method != http.MethodPost {
+		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
 
-    // Extract refresh token from Authorization header using the helper
-    refreshTokenString, err := password.GetBearerToken(r.Header)
-    if err != nil {
-        respondWithError(w, http.StatusUnauthorized, err.Error())
-        return
-    }
+	// Extract refresh token from Authorization header using the helper
+	refreshTokenString, err := password.GetBearerToken(r.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
 
-    // Look up the refresh token in the database
-    token, err := cfg.db.GetRefreshToken(r.Context(), refreshTokenString)
-    if err != nil {
-        respondWithError(w, http.StatusUnauthorized, "Invalid or expired refresh token")
-        return
-    }
+	// Look up the refresh token in the database
+	token, err := cfg.db.GetRefreshToken(r.Context(), refreshTokenString)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Invalid or expired refresh token")
+		return
+	}
 
-    // Check if token is expired
-    if time.Now().After(token.ExpiresAt) {
-        respondWithError(w, http.StatusUnauthorized, "Refresh token has expired")
-        return
-    }
+	// Check if token is expired
+	if time.Now().After(token.ExpiresAt) {
+		respondWithError(w, http.StatusUnauthorized, "Refresh token has expired")
+		return
+	}
 
-    // Check if token is revoked (revoked_at is not NULL)
-    if token.RevokedAt.Valid {
-        respondWithError(w, http.StatusUnauthorized, "Refresh token has been revoked")
-        return
-    }
+	// Check if token is revoked (revoked_at is not NULL)
+	if token.RevokedAt.Valid {
+		respondWithError(w, http.StatusUnauthorized, "Refresh token has been revoked")
+		return
+	}
 
-    // Create a new access token (JWT) valid for 1 hour
-    accessToken, err := password.MakeJWT(token.UserID, cfg.jwtSECRET, time.Hour)
-    if err != nil {
-        log.Printf("Error creating access token: %v", err)
-        respondWithError(w, http.StatusInternalServerError, "Could not create access token")
-        return
-    }
+	// Create a new access token (JWT) valid for 1 hour
+	accessToken, err := password.MakeJWT(token.UserID, cfg.jwtSECRET, time.Hour)
+	if err != nil {
+		log.Printf("Error creating access token: %v", err)
+		respondWithError(w, http.StatusInternalServerError, "Could not create access token")
+		return
+	}
 
-    // Return the new access token
-    respondWithJSON(w, http.StatusOK, map[string]string{
-        "token": accessToken,
-    })
+	// Return the new access token
+	respondWithJSON(w, http.StatusOK, map[string]string{
+		"token": accessToken,
+	})
 }
 
 func (cfg *apiConfig) Revoke(w http.ResponseWriter, r *http.Request) {
-    if r.Method != http.MethodPost {
-        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
-        return
-    }
+	if r.Method != http.MethodPost {
+		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
 
-    // Extract refresh token from Authorization header
-    refreshTokenString, err := password.GetBearerToken(r.Header)
-    if err != nil {
-        respondWithError(w, http.StatusUnauthorized, err.Error())
-        return
-    }
+	// Extract refresh token from Authorization header
+	refreshTokenString, err := password.GetBearerToken(r.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
 
-    // Look up the refresh token in the database
-    token, err := cfg.db.GetRefreshToken(r.Context(), refreshTokenString)
-    if err != nil {
-        respondWithError(w, http.StatusUnauthorized, "Invalid refresh token")
-        return
-    }
+	// Look up the refresh token in the database
+	token, err := cfg.db.GetRefreshToken(r.Context(), refreshTokenString)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Invalid refresh token")
+		return
+	}
 
-    // Check if token is already revoked
-    if token.RevokedAt.Valid {
-        respondWithError(w, http.StatusUnauthorized, "Refresh token has already been revoked")
-        return
-    }
+	// Check if token is already revoked
+	if token.RevokedAt.Valid {
+		respondWithError(w, http.StatusUnauthorized, "Refresh token has already been revoked")
+		return
+	}
 
-    // Revoke the token by setting revoked_at to current time
-    now := time.Now()
-    err = cfg.db.RevokeRefreshToken(r.Context(), database.RevokeRefreshTokenParams{
-        RevokedAt: sql.NullTime{
-            Time:  now,
-            Valid: true,
+	// Revoke the token by setting revoked_at to current time
+	now := time.Now()
+	err = cfg.db.RevokeRefreshToken(r.Context(), database.RevokeRefreshTokenParams{
+		RevokedAt: sql.NullTime{
+			Time:  now,
+			Valid: true,
+		},
+		UpdatedAt: now,
+		Token:     refreshTokenString,
+	})
+	if err != nil {
+		log.Printf("Error revoking refresh token: %v", err)
+		respondWithError(w, http.StatusInternalServerError, "Could not revoke token")
+		return
+	}
+
+	// Return 204 No Content on success
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (cfg *apiConfig) UpdateData(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPut {
+		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	// Parse JSON request
+	var input updateRequest
+	err := json.NewDecoder(r.Body).Decode(&input)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
+
+	// Validate at least one field is provided
+	if input.Email == "" && input.Password == "" {
+		respondWithError(w, http.StatusBadRequest, "At least one field must be provided")
+		return
+	}
+
+	// Extract access token from Authorization header
+	accessTokenString, err := password.GetBearerToken(r.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
+	// Validate JWT and extract user ID
+	userID, err := password.ValidateJWT(accessTokenString, cfg.jwtSECRET)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Invalid or expired token")
+		return
+	}
+
+	// Hash password 
+	var hashedPassword string
+	if input.Password != "" {
+		hash, err := password.HashPassword(input.Password)
+		if err != nil {
+			log.Printf("Error hashing password: %v", err)
+			respondWithError(w, http.StatusInternalServerError, "Could not update password")
+			return
+		}
+		hashedPassword = hash
+	}
+
+	// Update user in database
+	updatedUser, err := cfg.db.UpdateUser(r.Context(), database.UpdateUserParams{
+		ID:       userID,
+		Email:    sql.NullString{
+            String: input.Email,
+            Valid:  input.Email != "", // Only set if provided
         },
-        UpdatedAt: now,
-        Token:     refreshTokenString,
-    })
-    if err != nil {
-        log.Printf("Error revoking refresh token: %v", err)
-        respondWithError(w, http.StatusInternalServerError, "Could not revoke token")
-        return
-    }
+		Password: sql.NullString{
+            String: hashedPassword,
+            Valid:  input.Password != "", // Only set if provided
+        },
+	})
+	if err != nil {
+		log.Printf("Error updating user: %v", err)
+		respondWithError(w, http.StatusInternalServerError, "Could not update user")
+		return
+	}
 
-    // Return 204 No Content on success
-    w.WriteHeader(http.StatusNoContent)
+	// Return updated user (without password)
+	respondWithJSON(w, http.StatusOK, map[string]interface{}{
+		"id":         updatedUser.ID,
+		"created_at": updatedUser.CreatedAt,
+		"updated_at": updatedUser.UpdatedAt,
+		"email":      updatedUser.Email,
+	})
 }
 
 func main() {
@@ -556,7 +633,7 @@ func main() {
 	dbQueries := database.New(db)
 
 	apiCfg := &apiConfig{
-		db: dbQueries,
+		db:        dbQueries,
 		jwtSECRET: jwtSecret,
 	}
 
@@ -573,6 +650,7 @@ func main() {
 	mux.HandleFunc("POST /api/login", apiCfg.Login)
 	mux.HandleFunc("POST /api/refresh", apiCfg.Refresh)
 	mux.HandleFunc("POST /api/revoke", apiCfg.Revoke)
+	mux.HandleFunc("PUT /api/users", apiCfg.UpdateData)
 	mux.HandleFunc("/api/chirps", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
