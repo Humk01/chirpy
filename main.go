@@ -321,6 +321,7 @@ func buildCreateUserParams(email, password string) database.CreateUserParams {
 		HashedPassword: password,
 	}
 }
+
 func (cfg *apiConfig) Login(w http.ResponseWriter, r *http.Request) {
     if r.Method != http.MethodPost {
         w.Header().Set("Allow", http.MethodPost)
@@ -340,10 +341,7 @@ func (cfg *apiConfig) Login(w http.ResponseWriter, r *http.Request) {
     if input.ExpiresInSecond < 1 {
         input.ExpiresInSecond = 3600
     }
-    // Cap at 1 hour maximum
-    if input.ExpiresInSecond > 3600 {
-        input.ExpiresInSecond = 3600
-    }
+    input.ExpiresInSecond = 3600
 
     // Lookup user by email
     user, err := cfg.db.LoginUser(r.Context(), input.Email)
@@ -359,7 +357,7 @@ func (cfg *apiConfig) Login(w http.ResponseWriter, r *http.Request) {
         return
     }
 
-    // Create JWT token for the authenticated user
+    // Create JWT access token
     expiresIn := time.Duration(input.ExpiresInSecond) * time.Second
     tokenString, err := password.MakeJWT(user.ID, cfg.jwtSECRET, expiresIn)
     if err != nil {
@@ -367,13 +365,39 @@ func (cfg *apiConfig) Login(w http.ResponseWriter, r *http.Request) {
         return
     }
 
-    // Return user data with token
+    // Generate a secure refresh token and store it in the database.
+    // The refresh token is a 32-byte hex string that can be used to obtain a new access token.
+    refreshTokenString, err := password.MakeRefreshToken()
+    if err != nil {
+        log.Printf("Error generating refresh token: %v", err)
+        respondWithError(w, http.StatusInternalServerError, "Could not create session")
+        return
+    }
+
+    refreshParams := database.CreateRefreshTokenParams{
+        Token:     refreshTokenString,
+        CreatedAt: time.Now(),
+        UpdatedAt: time.Now(),
+        UserID:    user.ID,
+        ExpiresAt: time.Now().Add(60 * 24 * time.Hour), // 60 days
+        RevokedAt: sql.NullTime{Valid: false},
+    }
+
+    refreshToken, err := cfg.db.CreateRefreshToken(r.Context(), refreshParams)
+    if err != nil {
+        log.Printf("Error saving refresh token: %v", err)
+        respondWithError(w, http.StatusInternalServerError, "Could not create session")
+        return
+    }
+
+    // Return user data with both access and refresh tokens
     respondWithJSON(w, http.StatusOK, map[string]interface{}{
-        "id":         user.ID,
-        "created_at": user.CreatedAt,
-        "updated_at": user.UpdatedAt,
-        "email":      user.Email,
-        "token":      tokenString,
+        "id":            user.ID,
+        "created_at":    user.CreatedAt,
+        "updated_at":    user.UpdatedAt,
+        "email":         user.Email,
+        "token":         tokenString,
+        "refresh_token": refreshToken.Token,
     })
 }
 

@@ -1,11 +1,13 @@
 package password
 
 import (
-	"time"
-	"fmt"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/alexedwards/argon2id"
 	"github.com/golang-jwt/jwt/v5"
@@ -108,3 +110,12 @@ func GetBearerToken(headers http.Header) (string, error) {
 
 	return token, nil
 }
+
+func MakeRefreshToken() (string, error) {
+	bytes := make([]byte, 32)
+	_, err := rand.Read(bytes)
+	if err != nil {
+		return "",err
+	}
+	return hex.EncodeToString(bytes), nil
+}	
