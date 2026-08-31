@@ -202,6 +202,18 @@ func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
 	var dbChirps []database.Chirp
 	var err error
 
+	// Check for optional sort query parameter (default is asc)
+	sort := r.URL.Query().Get("sort")
+	if sort == "" {
+		sort = "asc"
+	}
+
+	// Validate sort parameter
+	if sort != "asc" && sort != "desc" {
+		respondWithError(w, http.StatusBadRequest, "Invalid sort parameter: must be 'asc' or 'desc'")
+		return
+	}
+
 	// Check for optional author_id query parameter
 	authorID := r.URL.Query().Get("author_id")
 	if authorID != "" {
@@ -211,10 +223,18 @@ func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
 			respondWithError(w, http.StatusBadRequest, "Invalid author_id format")
 			return
 		}
-		dbChirps, err = cfg.db.GetChirpsByAuthor(r.Context(), authorUUID)
+		if sort == "desc" {
+			dbChirps, err = cfg.db.GetChirpsByAuthorDesc(r.Context(), authorUUID)
+		} else {
+			dbChirps, err = cfg.db.GetChirpsByAuthor(r.Context(), authorUUID)
+		}
 	} else {
 		// Fetch all chirps from the database
-		dbChirps, err = cfg.db.GetChirps(r.Context())
+		if sort == "desc" {
+			dbChirps, err = cfg.db.GetChirpsDesc(r.Context())
+		} else {
+			dbChirps, err = cfg.db.GetChirps(r.Context())
+		}
 	}
 
 	if err != nil {
