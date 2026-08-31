@@ -455,6 +455,98 @@ func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
 	respondWithJSON(w, http.StatusCreated, response)
 }
 
+func (cfg *apiConfig) Refresh(w http.ResponseWriter, r *http.Request) {
+    if r.Method != http.MethodPost {
+        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+        return
+    }
+
+    // Extract refresh token from Authorization header using the helper
+    refreshTokenString, err := password.GetBearerToken(r.Header)
+    if err != nil {
+        respondWithError(w, http.StatusUnauthorized, err.Error())
+        return
+    }
+
+    // Look up the refresh token in the database
+    token, err := cfg.db.GetRefreshToken(r.Context(), refreshTokenString)
+    if err != nil {
+        respondWithError(w, http.StatusUnauthorized, "Invalid or expired refresh token")
+        return
+    }
+
+    // Check if token is expired
+    if time.Now().After(token.ExpiresAt) {
+        respondWithError(w, http.StatusUnauthorized, "Refresh token has expired")
+        return
+    }
+
+    // Check if token is revoked (revoked_at is not NULL)
+    if token.RevokedAt.Valid {
+        respondWithError(w, http.StatusUnauthorized, "Refresh token has been revoked")
+        return
+    }
+
+    // Create a new access token (JWT) valid for 1 hour
+    accessToken, err := password.MakeJWT(token.UserID, cfg.jwtSECRET, time.Hour)
+    if err != nil {
+        log.Printf("Error creating access token: %v", err)
+        respondWithError(w, http.StatusInternalServerError, "Could not create access token")
+        return
+    }
+
+    // Return the new access token
+    respondWithJSON(w, http.StatusOK, map[string]string{
+        "token": accessToken,
+    })
+}
+
+func (cfg *apiConfig) Revoke(w http.ResponseWriter, r *http.Request) {
+    if r.Method != http.MethodPost {
+        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+        return
+    }
+
+    // Extract refresh token from Authorization header
+    refreshTokenString, err := password.GetBearerToken(r.Header)
+    if err != nil {
+        respondWithError(w, http.StatusUnauthorized, err.Error())
+        return
+    }
+
+    // Look up the refresh token in the database
+    token, err := cfg.db.GetRefreshToken(r.Context(), refreshTokenString)
+    if err != nil {
+        respondWithError(w, http.StatusUnauthorized, "Invalid refresh token")
+        return
+    }
+
+    // Check if token is already revoked
+    if token.RevokedAt.Valid {
+        respondWithError(w, http.StatusUnauthorized, "Refresh token has already been revoked")
+        return
+    }
+
+    // Revoke the token by setting revoked_at to current time
+    now := time.Now()
+    err = cfg.db.RevokeRefreshToken(r.Context(), database.RevokeRefreshTokenParams{
+        RevokedAt: sql.NullTime{
+            Time:  now,
+            Valid: true,
+        },
+        UpdatedAt: now,
+        Token:     refreshTokenString,
+    })
+    if err != nil {
+        log.Printf("Error revoking refresh token: %v", err)
+        respondWithError(w, http.StatusInternalServerError, "Could not revoke token")
+        return
+    }
+
+    // Return 204 No Content on success
+    w.WriteHeader(http.StatusNoContent)
+}
+
 func main() {
 	godotenv.Load()
 	dbURL := os.Getenv("DB_URL")
@@ -479,6 +571,8 @@ func main() {
 	mux.HandleFunc("/api/users", apiCfg.signup)
 	mux.HandleFunc("GET /api/chirps/{chirpsID}", apiCfg.GetOneChirp)
 	mux.HandleFunc("POST /api/login", apiCfg.Login)
+	mux.HandleFunc("POST /api/refresh", apiCfg.Refresh)
+	mux.HandleFunc("POST /api/revoke", apiCfg.Revoke)
 	mux.HandleFunc("/api/chirps", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
