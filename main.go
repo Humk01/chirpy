@@ -23,6 +23,7 @@ type apiConfig struct {
 	fileserverHits atomic.Int32
 	db             *database.Queries
 	jwtSECRET      string
+	polkaKey       string
 }
 
 type ErrorJson struct {
@@ -708,9 +709,21 @@ func (cfg *apiConfig) PolkaWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Validate API key
+	apiKey, err := password.GetAPIKey(r.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Missing or malformed API key")
+		return
+	}
+
+	if apiKey != cfg.polkaKey {
+		respondWithError(w, http.StatusUnauthorized, "Invalid API key")
+		return
+	}
+
 	// Parse JSON request
 	var input PolkaWebhookRequest
-	err := json.NewDecoder(r.Body).Decode(&input)
+	err = json.NewDecoder(r.Body).Decode(&input)
 	if err != nil {
 		respondWithError(w, http.StatusBadRequest, "Invalid JSON")
 		return
@@ -757,6 +770,7 @@ func main() {
 	godotenv.Load()
 	dbURL := os.Getenv("DB_URL")
 	jwtSecret := os.Getenv("JWTSECRET")
+	polkaKey := os.Getenv("POLKA_KEY")
 	db, err := sql.Open("postgres", dbURL)
 
 	dbQueries := database.New(db)
@@ -764,6 +778,7 @@ func main() {
 	apiCfg := &apiConfig{
 		db:        dbQueries,
 		jwtSECRET: jwtSecret,
+		polkaKey:  polkaKey,
 	}
 
 	mux := http.NewServeMux()

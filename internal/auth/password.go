@@ -29,18 +29,17 @@ func CheckPasswordHash(password, hash string) (bool, error) {
 
 }
 
-func MakeJWT(userID uuid.UUID, tokenSecret string, expiresIn time.Duration) (string, error){
+func MakeJWT(userID uuid.UUID, tokenSecret string, expiresIn time.Duration) (string, error) {
 	now := time.Now().UTC()
 	claims := jwt.RegisteredClaims{
-		Issuer: "chirp-access",
-		IssuedAt: jwt.NewNumericDate(now),
+		Issuer:    "chirp-access",
+		IssuedAt:  jwt.NewNumericDate(now),
 		ExpiresAt: jwt.NewNumericDate(now.Add(expiresIn)),
-		Subject: userID.String(),
+		Subject:   userID.String(),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString([]byte(tokenSecret))
 }
-
 
 // ValidateJWT validates the signature of a JWT string and extracts the user ID
 // from the Subject claim. Returns the user ID as a uuid.UUID.
@@ -82,7 +81,6 @@ func ValidateJWT(tokenString, tokenSecret string) (uuid.UUID, error) {
 	return userID, nil
 }
 
-
 // GetBearerToken extracts the token from the Authorization header.
 // It expects the header to be in the format: "Bearer <token>".
 // Returns the token string if valid, otherwise returns an error.
@@ -111,11 +109,39 @@ func GetBearerToken(headers http.Header) (string, error) {
 	return token, nil
 }
 
+// GetAPIKey extracts the API key from the Authorization header.
+// It expects the header to be in the format: "ApiKey <key>".
+// Returns the API key string if valid, otherwise returns an error.
+func GetAPIKey(headers http.Header) (string, error) {
+	// Get the Authorization header
+	authHeader := headers.Get("Authorization")
+	if authHeader == "" {
+		return "", errors.New("authorization header not found")
+	}
+
+	// Check if it starts with "ApiKey " (case-sensitive)
+	const prefix = "ApiKey "
+	if !strings.HasPrefix(authHeader, prefix) {
+		return "", errors.New("invalid authorization header format: expected 'ApiKey <key>'")
+	}
+
+	// Strip the prefix and trim any extra whitespace
+	key := strings.TrimPrefix(authHeader, prefix)
+	key = strings.TrimSpace(key)
+
+	// Ensure the key is not empty
+	if key == "" {
+		return "", errors.New("authorization header missing API key")
+	}
+
+	return key, nil
+}
+
 func MakeRefreshToken() (string, error) {
 	bytes := make([]byte, 32)
 	_, err := rand.Read(bytes)
 	if err != nil {
-		return "",err
+		return "", err
 	}
 	return hex.EncodeToString(bytes), nil
-}	
+}
