@@ -624,6 +624,72 @@ func (cfg *apiConfig) UpdateData(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (cfg *apiConfig) DeleteChirp(w http.ResponseWriter, r *http.Request) {
+    // Check method
+    if r.Method != http.MethodDelete {
+        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+        return
+    }
+
+    // Extract chirp ID from URL path
+    // Expecting: /api/chirps/{chirpID}
+    pathParts := strings.Split(r.URL.Path, "/")
+    if len(pathParts) < 4 {
+        respondWithError(w, http.StatusBadRequest, "Invalid URL path")
+        return
+    }
+    chirpIDStr := pathParts[3]
+
+    chirpID, err := uuid.Parse(chirpIDStr)
+    if err != nil {
+        respondWithError(w, http.StatusBadRequest, "Invalid chirp ID format")
+        return
+    }
+
+    // Extract access token from Authorization header
+    accessTokenString, err := password.GetBearerToken(r.Header)
+    if err != nil {
+        respondWithError(w, http.StatusUnauthorized, err.Error())
+        return
+    }
+
+    // Validate JWT and extract user ID
+    userID, err := password.ValidateJWT(accessTokenString, cfg.jwtSECRET)
+    if err != nil {
+        respondWithError(w, http.StatusUnauthorized, "Invalid or expired token")
+        return
+    }
+
+    // Get the chirp to check ownership
+    chirp, err := cfg.db.GetChirp(r.Context(), chirpID)
+    if err != nil {
+        if strings.Contains(err.Error(), "no rows") {
+            respondWithError(w, http.StatusNotFound, "Chirp not found")
+            return
+        }
+        log.Printf("Error fetching chirp: %v", err)
+        respondWithError(w, http.StatusInternalServerError, "Could not fetch chirp")
+        return
+    }
+
+    // Check if the user is the author
+    if chirp.UserID != userID {
+        respondWithError(w, http.StatusForbidden, "You are not authorized to delete this chirp")
+        return
+    }
+
+    // Delete the chirp
+    err = cfg.db.DeleteChirp(r.Context(), chirpID)
+    if err != nil {
+        log.Printf("Error deleting chirp: %v", err)
+        respondWithError(w, http.StatusInternalServerError, "Could not delete chirp")
+        return
+    }
+
+    // Return 204 No Content on success
+    w.WriteHeader(http.StatusNoContent)
+}
+
 func main() {
 	godotenv.Load()
 	dbURL := os.Getenv("DB_URL")
@@ -651,6 +717,7 @@ func main() {
 	mux.HandleFunc("POST /api/refresh", apiCfg.Refresh)
 	mux.HandleFunc("POST /api/revoke", apiCfg.Revoke)
 	mux.HandleFunc("PUT /api/users", apiCfg.UpdateData)
+	mux.HandleFunc("DELETE /api/chirps/{chirpID}", apiCfg.DeleteChirp)
 	mux.HandleFunc("/api/chirps", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
