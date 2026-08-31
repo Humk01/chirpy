@@ -31,7 +31,7 @@ type ErrorJson struct {
 
 type ChirpRequest struct {
 	Body   string `json:"body"`
-	UserID string `json:"user_id"`
+	UserID string `json:"user_id,omitempty"`
 }
 
 type chirpResponse struct {
@@ -105,73 +105,78 @@ func formatChirp(msg string) string {
 }
 
 func (cfg *apiConfig) CreateChirp(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
+    if r.Method != http.MethodPost {
+        w.WriteHeader(http.StatusMethodNotAllowed)
+        return
+    }
 
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+    w.Header().Set("Content-Type", "application/json; charset=utf-8")
 
-	var chirpRequest ChirpRequest
-	err := json.NewDecoder(r.Body).Decode(&chirpRequest)
-	if err != nil {
-		log.Print(err)
-		respondWithError(w, http.StatusBadRequest, "invalid JSON")
-		return
-	}
+    // Extract token from Authorization header
+    tokenString, err := password.GetBearerToken(r.Header)
+    if err != nil {
+        respondWithError(w, http.StatusUnauthorized, "Missing or malformed authorization header")
+        return
+    }
 
-	// Validate: Body is required
-	if chirpRequest.Body == "" {
-		respondWithError(w, http.StatusBadRequest, "Body is required")
-		return
-	}
+    // Validate JWT and get user ID
+    userID, err := password.ValidateJWT(tokenString, cfg.jwtSECRET)
+    if err != nil {
+        respondWithError(w, http.StatusUnauthorized, "Invalid or expired token")
+        return
+    }
 
-	// Validate: UserID is required
-	if chirpRequest.UserID == "" {
-		respondWithError(w, http.StatusBadRequest, "user_id is required")
-		return
-	}
+    // Parse only the body (no user_id!)
+    var chirpRequest struct {
+        Body string `json:"body"`
+    }
+    err = json.NewDecoder(r.Body).Decode(&chirpRequest)
+    if err != nil {
+        log.Print(err)
+        respondWithError(w, http.StatusBadRequest, "invalid JSON")
+        return
+    }
 
-	if len(chirpRequest.Body) > 140 {
-		respondWithError(w, http.StatusBadRequest, "The chirp is too long")
-		return
-	}
-	userID, err := uuid.Parse(chirpRequest.UserID)
-	if err != nil {
-		respondWithError(w, http.StatusBadRequest, "Invalid user_id format")
-		return
-	}
-	chirpsDB := database.AddChirpsParams{
-		ID:        uuid.New(),
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-		Body:      formatChirp(chirpRequest.Body),
-		UserID:    userID,
-	}
-	chirp, err := cfg.db.AddChirps(r.Context(), chirpsDB)
-	if err != nil {
-		log.Printf("Database error while adding chirp: %v", err)
-		// Check for specific database errors
-		// PostgreSQL error code 23503 = foreign key violation (user_id not found)
-		// PostgreSQL error code 23505 = duplicate key (if id already exists – unlikely)
-		if strings.Contains(err.Error(), "23503") || strings.Contains(err.Error(), "foreign key") {
-			respondWithError(w, http.StatusBadRequest, "User does not exist")
-			return
-		}
+    // Validate: Body is required
+    if chirpRequest.Body == "" {
+        respondWithError(w, http.StatusBadRequest, "Body is required")
+        return
+    }
 
-		respondWithError(w, http.StatusInternalServerError, "Could not create chirp")
-		return
-	}
+    if len(chirpRequest.Body) > 140 {
+        respondWithError(w, http.StatusBadRequest, "The chirp is too long")
+        return
+    }
 
-	response := chirpResponse{
-		ID:        chirp.ID,
-		CreatedAt: chirp.CreatedAt,
-		UpdatedAt: chirp.UpdatedAt,
-		Body:      chirp.Body,
-		UserID:    chirp.UserID,
-	}
+    // Use the userID from the token - DO NOT parse from request body!
+    chirpsDB := database.AddChirpsParams{
+        ID:        uuid.New(),
+        CreatedAt: time.Now(),
+        UpdatedAt: time.Now(),
+        Body:      formatChirp(chirpRequest.Body),
+        UserID:    userID, // Use the authenticated user ID from the token
+    }
 
-	respondWithJSON(w, http.StatusCreated, response)
+    chirp, err := cfg.db.AddChirps(r.Context(), chirpsDB)
+    if err != nil {
+        log.Printf("Database error while adding chirp: %v", err)
+        if strings.Contains(err.Error(), "23503") || strings.Contains(err.Error(), "foreign key") {
+            respondWithError(w, http.StatusBadRequest, "User does not exist")
+            return
+        }
+        respondWithError(w, http.StatusInternalServerError, "Could not create chirp")
+        return
+    }
+
+    response := chirpResponse{
+        ID:        chirp.ID,
+        CreatedAt: chirp.CreatedAt,
+        UpdatedAt: chirp.UpdatedAt,
+        Body:      chirp.Body,
+        UserID:    chirp.UserID,
+    }
+
+    respondWithJSON(w, http.StatusCreated, response)
 }
 
 func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
