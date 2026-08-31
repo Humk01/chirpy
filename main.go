@@ -199,8 +199,24 @@ func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Fetch all chirps from the database
-	dbChirps, err := cfg.db.GetChirps(r.Context())
+	var dbChirps []database.Chirp
+	var err error
+
+	// Check for optional author_id query parameter
+	authorID := r.URL.Query().Get("author_id")
+	if authorID != "" {
+		// Parse author_id as UUID and fetch chirps for that author
+		authorUUID, err := uuid.Parse(authorID)
+		if err != nil {
+			respondWithError(w, http.StatusBadRequest, "Invalid author_id format")
+			return
+		}
+		dbChirps, err = cfg.db.GetChirpsByAuthor(r.Context(), authorUUID)
+	} else {
+		// Fetch all chirps from the database
+		dbChirps, err = cfg.db.GetChirps(r.Context())
+	}
+
 	if err != nil {
 		log.Printf("Error fetching chirps: %v", err)
 		respondWithError(w, http.StatusInternalServerError, "Could not retrieve chirps")
