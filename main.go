@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Humk01/chirpy/internal/auth"
+	password "github.com/Humk01/chirpy/internal/auth"
 	"github.com/Humk01/chirpy/internal/database"
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
@@ -63,7 +63,15 @@ type User struct {
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
 	Email          string    `json:"email"`
+	IsChirpyRed    bool      `json:"is_chirpy_red"`
 	HashedPassword string    `json:"-"` // "-" means EXCLUDE from JSON
+}
+
+type PolkaWebhookRequest struct {
+	Event string `json:"event"`
+	Data  struct {
+		UserID string `json:"user_id"`
+	} `json:"data"`
 }
 
 func respondWithJSON(w http.ResponseWriter, code int, payload any) {
@@ -400,6 +408,7 @@ func (cfg *apiConfig) Login(w http.ResponseWriter, r *http.Request) {
 		"created_at":    user.CreatedAt,
 		"updated_at":    user.UpdatedAt,
 		"email":         user.Email,
+		"is_chirpy_red": user.IsChirpyRed,
 		"token":         tokenString,
 		"refresh_token": refreshToken.Token,
 	})
@@ -450,10 +459,11 @@ func (cfg *apiConfig) signup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := User{
-		ID:        user.ID,
-		CreatedAt: user.CreatedAt,
-		UpdatedAt: user.UpdatedAt,
-		Email:     user.Email,
+		ID:          user.ID,
+		CreatedAt:   user.CreatedAt,
+		UpdatedAt:   user.UpdatedAt,
+		Email:       user.Email,
+		IsChirpyRed: user.IsChirpyRed,
 	}
 
 	respondWithJSON(w, http.StatusCreated, response)
@@ -585,7 +595,7 @@ func (cfg *apiConfig) UpdateData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Hash password 
+	// Hash password
 	var hashedPassword string
 	if input.Password != "" {
 		hash, err := password.HashPassword(input.Password)
@@ -599,15 +609,15 @@ func (cfg *apiConfig) UpdateData(w http.ResponseWriter, r *http.Request) {
 
 	// Update user in database
 	updatedUser, err := cfg.db.UpdateUser(r.Context(), database.UpdateUserParams{
-		ID:       userID,
-		Email:    sql.NullString{
-            String: input.Email,
-            Valid:  input.Email != "", // Only set if provided
-        },
+		ID: userID,
+		Email: sql.NullString{
+			String: input.Email,
+			Valid:  input.Email != "", // Only set if provided
+		},
 		Password: sql.NullString{
-            String: hashedPassword,
-            Valid:  input.Password != "", // Only set if provided
-        },
+			String: hashedPassword,
+			Valid:  input.Password != "", // Only set if provided
+		},
 	})
 	if err != nil {
 		log.Printf("Error updating user: %v", err)
@@ -617,77 +627,130 @@ func (cfg *apiConfig) UpdateData(w http.ResponseWriter, r *http.Request) {
 
 	// Return updated user (without password)
 	respondWithJSON(w, http.StatusOK, map[string]interface{}{
-		"id":         updatedUser.ID,
-		"created_at": updatedUser.CreatedAt,
-		"updated_at": updatedUser.UpdatedAt,
-		"email":      updatedUser.Email,
+		"id":            updatedUser.ID,
+		"created_at":    updatedUser.CreatedAt,
+		"updated_at":    updatedUser.UpdatedAt,
+		"email":         updatedUser.Email,
+		"is_chirpy_red": updatedUser.IsChirpyRed,
 	})
 }
 
 func (cfg *apiConfig) DeleteChirp(w http.ResponseWriter, r *http.Request) {
-    // Check method
-    if r.Method != http.MethodDelete {
-        respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
-        return
-    }
+	// Check method
+	if r.Method != http.MethodDelete {
+		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
 
-    // Extract chirp ID from URL path
-    // Expecting: /api/chirps/{chirpID}
-    pathParts := strings.Split(r.URL.Path, "/")
-    if len(pathParts) < 4 {
-        respondWithError(w, http.StatusBadRequest, "Invalid URL path")
-        return
-    }
-    chirpIDStr := pathParts[3]
+	// Extract chirp ID from URL path
+	// Expecting: /api/chirps/{chirpID}
+	pathParts := strings.Split(r.URL.Path, "/")
+	if len(pathParts) < 4 {
+		respondWithError(w, http.StatusBadRequest, "Invalid URL path")
+		return
+	}
+	chirpIDStr := pathParts[3]
 
-    chirpID, err := uuid.Parse(chirpIDStr)
-    if err != nil {
-        respondWithError(w, http.StatusBadRequest, "Invalid chirp ID format")
-        return
-    }
+	chirpID, err := uuid.Parse(chirpIDStr)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid chirp ID format")
+		return
+	}
 
-    // Extract access token from Authorization header
-    accessTokenString, err := password.GetBearerToken(r.Header)
-    if err != nil {
-        respondWithError(w, http.StatusUnauthorized, err.Error())
-        return
-    }
+	// Extract access token from Authorization header
+	accessTokenString, err := password.GetBearerToken(r.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
 
-    // Validate JWT and extract user ID
-    userID, err := password.ValidateJWT(accessTokenString, cfg.jwtSECRET)
-    if err != nil {
-        respondWithError(w, http.StatusUnauthorized, "Invalid or expired token")
-        return
-    }
+	// Validate JWT and extract user ID
+	userID, err := password.ValidateJWT(accessTokenString, cfg.jwtSECRET)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Invalid or expired token")
+		return
+	}
 
-    // Get the chirp to check ownership
-    chirp, err := cfg.db.GetChirp(r.Context(), chirpID)
-    if err != nil {
-        if strings.Contains(err.Error(), "no rows") {
-            respondWithError(w, http.StatusNotFound, "Chirp not found")
-            return
-        }
-        log.Printf("Error fetching chirp: %v", err)
-        respondWithError(w, http.StatusInternalServerError, "Could not fetch chirp")
-        return
-    }
+	// Get the chirp to check ownership
+	chirp, err := cfg.db.GetChirp(r.Context(), chirpID)
+	if err != nil {
+		if strings.Contains(err.Error(), "no rows") {
+			respondWithError(w, http.StatusNotFound, "Chirp not found")
+			return
+		}
+		log.Printf("Error fetching chirp: %v", err)
+		respondWithError(w, http.StatusInternalServerError, "Could not fetch chirp")
+		return
+	}
 
-    // Check if the user is the author
-    if chirp.UserID != userID {
-        respondWithError(w, http.StatusForbidden, "You are not authorized to delete this chirp")
-        return
-    }
+	// Check if the user is the author
+	if chirp.UserID != userID {
+		respondWithError(w, http.StatusForbidden, "You are not authorized to delete this chirp")
+		return
+	}
 
-    // Delete the chirp
-    err = cfg.db.DeleteChirp(r.Context(), chirpID)
-    if err != nil {
-        log.Printf("Error deleting chirp: %v", err)
-        respondWithError(w, http.StatusInternalServerError, "Could not delete chirp")
-        return
-    }
+	// Delete the chirp
+	err = cfg.db.DeleteChirp(r.Context(), chirpID)
+	if err != nil {
+		log.Printf("Error deleting chirp: %v", err)
+		respondWithError(w, http.StatusInternalServerError, "Could not delete chirp")
+		return
+	}
 
-    // Return 204 No Content on success
-    w.WriteHeader(http.StatusNoContent)
+	// Return 204 No Content on success
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (cfg *apiConfig) PolkaWebhook(w http.ResponseWriter, r *http.Request) {
+	// Check method
+	if r.Method != http.MethodPost {
+		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	// Parse JSON request
+	var input PolkaWebhookRequest
+	err := json.NewDecoder(r.Body).Decode(&input)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
+
+	// If event is not "user.upgraded", ignore it (204)
+	if input.Event != "user.upgraded" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	// Parse user ID from request
+	userID, err := uuid.Parse(input.Data.UserID)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid user ID format")
+		return
+	}
+
+	// Check if user exists
+	_, err = cfg.db.GetUserByID(r.Context(), userID)
+	if err != nil {
+		if strings.Contains(err.Error(), "no rows") {
+			respondWithError(w, http.StatusNotFound, "User not found")
+			return
+		}
+		log.Printf("Error fetching user: %v", err)
+		respondWithError(w, http.StatusInternalServerError, "Could not fetch user")
+		return
+	}
+
+	// Update user's Chirpy Red status
+	_, err = cfg.db.UpdateUserIsChirpyRed(r.Context(), userID)
+	if err != nil {
+		log.Printf("Error updating user: %v", err)
+		respondWithError(w, http.StatusInternalServerError, "Could not update user")
+		return
+	}
+
+	// Return 204 No Content on success
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func main() {
@@ -718,6 +781,7 @@ func main() {
 	mux.HandleFunc("POST /api/revoke", apiCfg.Revoke)
 	mux.HandleFunc("PUT /api/users", apiCfg.UpdateData)
 	mux.HandleFunc("DELETE /api/chirps/{chirpID}", apiCfg.DeleteChirp)
+	mux.HandleFunc("POST /api/polka/webhooks", apiCfg.PolkaWebhook)
 	mux.HandleFunc("/api/chirps", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
